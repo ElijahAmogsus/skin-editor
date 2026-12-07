@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Skin & Cape Viewer + Editor</title>
+  <style>
+    :root {
+      --base: #1e1e2e; --mantle: #181825; --surface0: #313244;
+      --surface1: #45475a; --text: #cdd6f4; --subtext0: #a6adc8;
+      --accent: #89b4fa; --crust: #11111b;
+    }
+
+    * { box-sizing: border-box; transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease; }
+
+    body {
+      margin: 0; min-height: 100vh; width: 100%; background-color: var(--base);
+      color: var(--text); font-family: monospace; display: flex; flex-direction: column;
+      align-items: center; padding: 25px 16px;
+    }
+
+    .theme-bar { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; justify-content: center; align-items: center; }
+
+    .theme-btn, .accent-select {
+      background-color: var(--mantle); color: var(--text); border: 2px solid var(--surface1);
+      border-radius: 6px; padding: 6px 12px; font-family: monospace; font-weight: bold; cursor: pointer;
+    }
+
+    .theme-btn:hover, .theme-btn.active, .accent-select:hover, .accent-select:focus {
+      border-color: var(--accent); background-color: var(--surface0); outline: none;
+    }
+
+    h2 { color: var(--accent); margin-top: 0; text-align: center; font-size: clamp(1.3rem, 5vw, 1.6rem); }
+
+    .mode-bar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; justify-content: center; }
+
+    .mode-btn {
+      background: var(--mantle); color: var(--text); border: 2px solid var(--surface1);
+      border-radius: 6px; padding: 6px 14px; font-family: monospace; font-weight: bold; cursor: pointer;
+    }
+    .mode-btn.active { border-color: var(--accent); background: var(--surface0); }
+
+    .toolbar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; justify-content: center; align-items: center; }
+
+    .tool-btn {
+      background: var(--mantle); color: var(--text); border: 2px solid var(--surface1);
+      border-radius: 6px; padding: 6px 12px; font-family: monospace; font-weight: bold; cursor: pointer;
+    }
+    .tool-btn.active { border-color: var(--accent); background: var(--surface0); }
+
+    input[type="color"] {
+      background: var(--mantle); border: 2px solid var(--surface1); border-radius: 6px;
+      width: 44px; height: 34px; padding: 2px; cursor: pointer;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 3px; }
+
+    .file-label {
+      background: var(--accent); color: var(--crust); border-radius: 5px; padding: 8px 14px;
+      font-family: monospace; font-weight: bold; cursor: pointer;
+    }
+    .file-label input { display: none; }
+
+    .action-btn {
+      background: var(--accent); color: var(--crust); border: none; border-radius: 5px;
+      padding: 8px 14px; font-family: monospace; font-weight: bold; cursor: pointer;
+    }
+
+    .workspace { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; align-items: flex-start; }
+
+    .panel { background: var(--mantle); border: 2px solid var(--surface1); border-radius: 10px; padding: 14px; }
+    .panel h3 { margin: 0 0 10px; color: var(--subtext0); font-size: 14px; text-align: center; }
+
+    canvas { image-rendering: pixelated; border: 3px solid var(--accent); display: block; }
+
+    #editor { width: min(448px, 88vw); height: auto; cursor: crosshair; touch-action: none; }
+    #preview { width: 200px; height: auto; }
+
+    .hint { color: var(--subtext0); font-size: 12px; margin-top: 8px; text-align: center; }
+
+    a.back { margin-top: 25px; color: var(--accent); text-decoration: none; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="theme-bar">
+    <button class="theme-btn active" onclick="setTheme('mocha')">🌿 Mocha</button>
+    <button class="theme-btn" onclick="setTheme('macchiato')">🌺 Macchiato</button>
+    <button class="theme-btn" onclick="setTheme('frappe')">🪴 Frappé</button>
+    <button class="theme-btn" onclick="setTheme('latte')">🌻 Latte</button>
+    <select id="accentSelect" class="accent-select" onchange="setAccent(this.value)" aria-label="Accent Color">
+      <option value="rosewater">🌸 Rosewater</option>
+      <option value="flamingo">🦩 Flamingo</option>
+      <option value="pink">💖 Pink</option>
+      <option value="mauve">🔮 Mauve</option>
+      <option value="red">🍎 Red</option>
+      <option value="maroon">🍒 Maroon</option>
+      <option value="peach">🍑 Peach</option>
+      <option value="yellow">🍋 Yellow</option>
+      <option value="green">🍏 Green</option>
+      <option value="teal">🌊 Teal</option>
+      <option value="sky">☁️ Sky</option>
+      <option value="sapphire">💎 Sapphire</option>
+      <option value="blue" selected>💙 Blue</option>
+      <option value="lavender">🪻 Lavender</option>
+    </select>
+  </div>
+
+  <h2>🎮 Skin &amp; Cape Viewer + Editor</h2>
+
+  <div class="mode-bar">
+    <button class="mode-btn active" id="modeSkin" onclick="setMode('skin')">🧍 Skin (64×64)</button>
+    <button class="mode-btn" id="modeCape" onclick="setMode('cape')">🦸 Cape (64×32)</button>
+  </div>
+
+  <div class="toolbar">
+    <button class="tool-btn active" id="tool-pencil" onclick="setTool('pencil')">✏️ Pencil</button>
+    <button class="tool-btn" id="tool-eraser" onclick="setTool('eraser')">🧽 Eraser</button>
+    <button class="tool-btn" id="tool-fill" onclick="setTool('fill')">🪣 Fill</button>
+    <button class="tool-btn" id="tool-picker" onclick="setTool('picker')">💧 Picker</button>
+    <input type="color" id="penColor" value="#89b4fa" title="Pen color">
+    <label class="file-label">📁 Load PNG<input type="file" id="fileInput" accept="image/png"></label>
+    <button class="action-btn" onclick="newTexture()">🆕 New</button>
+    <button class="action-btn" onclick="download()">⬇️ Download</button>
+  </div>
+
+  <div class="workspace">
+    <div class="panel">
+      <h3>Texture editor</h3>
+      <canvas id="editor" width="64" height="64"></canvas>
+      <div class="hint" id="coordHint">Click / drag to draw</div>
+    </div>
+    <div class="panel">
+      <h3>Front preview</h3>
+      <canvas id="preview" width="16" height="32"></canvas>
+      <div class="hint">Head + body front, live</div>
+    </div>
+  </div>
+
+  <a class="back" href="/">← Back to Dev Hub</a>
+
+  <script>
+    /* ---------- Catppuccin theming (same as your other tools) ---------- */
+    const themes = {
+      mocha: {
+        base: '#1e1e2e', mantle: '#181825', surface0: '#313244', surface1: '#45475a', text: '#cdd6f4', subtext0: '#a6adc8', crust: '#11111b',
+        accents: { rosewater: '#f5e0dc', flamingo: '#f2cdcd', pink: '#f5c2e7', mauve: '#cba6f7', red: '#f38ba8', maroon: '#eba0ac', peach: '#fab387', yellow: '#f9e2af', green: '#a6e3a1', teal: '#94e2d5', sky: '#89dceb', sapphire: '#74c7ec', blue: '#89b4fa', lavender: '#b4befe' }
+      },
+      macchiato: {
+        base: '#24273a', mantle: '#1e2030', surface0: '#363a4f', surface1: '#494d64', text: '#cad3f5', subtext0: '#a5adcb', crust: '#181926',
+        accents: { rosewater: '#f4dbd6', flamingo: '#f0c6c6', pink: '#f5bde6', mauve: '#c6a0f6', red: '#ed8796', maroon: '#ee99a0', peach: '#f5a97f', yellow: '#eed49f', green: '#a6da95', teal: '#8bd5ca', sky: '#91d7e3', sapphire: '#7dc4e4', blue: '#8aadf4', lavender: '#b7bdf8' }
+      },
+      frappe: {
+        base: '#303446', mantle: '#292c3c', surface0: '#414559', surface1: '#51576d', text: '#c6d0f5', subtext0: '#a5adce', crust: '#232634',
+        accents: { rosewater: '#f2d5cf', flamingo: '#eebebe', pink: '#f4b8e4', mauve: '#ca9ee6', red: '#e78284', maroon: '#ea999c', peach: '#ef9f76', yellow: '#e5c890', green: '#a6d189', teal: '#81c8be', sky: '#99d1db', sapphire: '#85c1dc', blue: '#8caaee', lavender: '#babbf1' }
+      },
+      latte: {
+        base: '#eff1f5', mantle: '#e6e9ef', surface0: '#ccd0da', surface1: '#bcc0cc', text: '#4c4f69', subtext0: '#6c6f85', crust: '#eff1f5',
+        accents: { rosewater: '#dc8a78', flamingo: '#dd7878', pink: '#ea76cb', mauve: '#8839ef', red: '#d20f39', maroon: '#e64553', peach: '#fe640b', yellow: '#df8e1d', green: '#40a02b', teal: '#179299', sky: '#04a5e5', sapphire: '#209fb5', blue: '#1e66f5', lavender: '#7287fd' }
+      }
+    };
+
+    let currentTheme = localStorage.getItem('catppuccin-theme') || 'mocha';
+    let currentAccent = localStorage.getItem('catppuccin-accent') || 'blue';
+
+    function applyPalette() {
+      const p = themes[currentTheme] || themes.mocha;
+      const root = document.documentElement.style;
+      for (const [k, v] of Object.entries(p)) {
+        if (k !== 'accents') root.setProperty(`--${k}`, v);
+      }
+      root.setProperty('--accent', p.accents[currentAccent] || p.accents.blue);
+      document.querySelectorAll('.theme-btn').forEach(b => b.classList.toggle('active', b.getAttribute('onclick').includes(`'${currentTheme}'`)));
+      document.getElementById('accentSelect').value = currentAccent;
+    }
+
+    function setTheme(name) { currentTheme = name; localStorage.setItem('catppuccin-theme', name); applyPalette(); }
+    function setAccent(accent) { currentAccent = accent; localStorage.setItem('catppuccin-accent', accent); applyPalette(); }
+    applyPalette();
+
+    /* ---------- Editor state ---------- */
+    const MODES = {
+      skin: { w: 64, h: 64 },
+      cape: { w: 64, h: 32 }
+    };
+    let mode = 'skin';
+    let tool = 'pencil';
+    let drawing = false;
+
+    const ed = document.getElementById('editor');
+    const ectx = ed.getContext('2d', { willReadFrequently: true });
+    const pv = document.getElementById('preview');
+    const pctx = pv.getContext('2d');
+    const penColor = document.getElementById('penColor');
+    const coordHint = document.getElementById('coordHint');
+
+    // checkerboard background so transparent pixels are visible
+    function drawChecker() {
+      const s = 4;
+      for (let y = 0; y < ed.height; y += s) {
+        for (let x = 0; x < ed.width; x += s) {
+          ectx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#20222e' : '#2a2c3a';
+          ectx.fillRect(x, y, s, s);
+        }
+      }
+    }
+
+    function newTexture() {
+      ectx.clearRect(0, 0, ed.width, ed.height);
+      drawChecker();
+      if (mode === 'skin') paintTemplate();
+      updatePreview();
+    }
+
+    // simple head/body template so New skin isn't blank confusion
+    function paintTemplate() {
+      // head front 8,8 -> 16,16 steve-ish colors
+      ectx.fillStyle = '#c68e63'; ectx.fillRect(8, 8, 8, 8);            // face
+      ectx.fillStyle = '#4a3122'; ectx.fillRect(8, 8, 8, 2);            // hair
+      ectx.fillStyle = '#ffffff'; ectx.fillRect(9, 11, 2, 1); ectx.fillRect(13, 11, 2, 1); // eyes
+      ectx.fillStyle = '#5a3d28'; ectx.fillRect(10, 13, 4, 1);          // mouth
+      ectx.fillStyle = '#00a8a8'; ectx.fillRect(20, 20, 8, 12);         // body front
+      ectx.fillStyle = '#3d2b1f';                                       // arms
+      ectx.fillRect(44, 20, 4, 12); ectx.fillRect(36, 52, 4, 12);
+      ectx.fillStyle = '#331a4d';                                       // legs
+      ectx.fillRect(4, 52, 4, 12); ectx.fillRect(12, 52, 4, 12);
+    }
+
+    function setMode(m) {
+      mode = m;
+      ed.width = MODES[m].w; ed.height = MODES[m].h;
+      document.getElementById('modeSkin').classList.toggle('active', m === 'skin');
+      document.getElementById('modeCape').classList.toggle('active', m === 'cape');
+      newTexture();
+    }
+
+    function setTool(t) {
+      tool = t;
+      document.querySelectorAll('.tool-btn').forEach(b =>
+        b.classList.toggle('active', b.id === 'tool-' + t));
+    }
+
+    /* ---------- Drawing ---------- */
+    function canvasPos(e) {
+      const r = ed.getBoundingClientRect();
+      const cx = Math.floor((e.clientX - r.left) / r.width * ed.width);
+      const cy = Math.floor((e.clientY - r.top) / r.height * ed.height);
+      return [cx, cy];
+    }
+
+    function paintPixel(x, y) {
+      if (x < 0 || y < 0 || x >= ed.width || y >= ed.height) return;
+      if (tool === 'pencil') {
+        ectx.fillStyle = penColor.value;
+        ectx.fillRect(x, y, 1, 1);
+      } else if (tool === 'eraser') {
+        ectx.clearRect(x, y, 1, 1);
+      } else if (tool === 'picker') {
+        const d = ectx.getImageData(x, y, 1, 1).data;
+        if (d[3] > 0) penColor.value = '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+        setTool('pencil');
+        return;
+      } else if (tool === 'fill') {
+        floodFill(x, y, penColor.value);
+      }
+      updatePreview();
+    }
+
+    function floodFill(x, y, hex) {
+      const img = ectx.getImageData(0, 0, ed.width, ed.height);
+      const data = img.data;
+      const idx = (x, y) => (y * ed.width + x) * 4;
+      const start = idx(x, y);
+      const target = data.slice(start, start + 4);
+      const n = parseInt(hex.slice(1), 16);
+      const fill = [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+      if (target[0] === fill[0] && target[1] === fill[1] && target[2] === fill[2] && target[3] === 255) return;
+      const stack = [[x, y]];
+      const same = i => data[i] === target[0] && data[i + 1] === target[1] && data[i + 2] === target[2] && data[i + 3] === target[3];
+      while (stack.length) {
+        const [px, py] = stack.pop();
+        if (px < 0 || py < 0 || px >= ed.width || py >= ed.height) continue;
+        const i = idx(px, py);
+        if (!same(i)) continue;
+        data[i] = fill[0]; data[i + 1] = fill[1]; data[i + 2] = fill[2]; data[i + 3] = fill[3];
+        stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+      }
+      ectx.putImageData(img, 0, 0);
+      drawCheckerUnder();
+    }
+
+    // re-draw checker behind transparent pixels after flood fill
+    function drawCheckerUnder() {
+      const img = ectx.getImageData(0, 0, ed.width, ed.height);
+      const saved = document.createElement('canvas');
+      saved.width = ed.width; saved.height = ed.height;
+      saved.getContext('2d').putImageData(img, 0, 0);
+      drawChecker();
+      ectx.drawImage(saved, 0, 0);
+    }
+
+    ed.addEventListener('pointerdown', e => {
+      drawing = true;
+      ed.setPointerCapture(e.pointerId);
+      const [x, y] = canvasPos(e);
+      coordHint.textContent = `x:${x} y:${y}`;
+      paintPixel(x, y);
+    });
+    ed.addEventListener('pointermove', e => {
+      const [x, y] = canvasPos(e);
+      coordHint.textContent = `x:${x} y:${y}`;
+      if (drawing && (tool === 'pencil' || tool === 'eraser')) paintPixel(x, y);
+    });
+    ed.addEventListener('pointerup', () => drawing = false);
+
+    /* ---------- Live front preview (head + body composite) ---------- */
+    function updatePreview() {
+      pctx.clearRect(0, 0, pv.width, pv.height);
+      if (mode !== 'skin') {
+        // cape preview: show top-left 20x32 area scaled
+        pctx.drawImage(ed, 0, 0, 20, 32, 0, 0, 16, 32);
+        return;
+      }
+      // draw regions: head front (8,8,8,8) at (4,0); body front (20,20,8,12) at (4,8)
+      // arms front (44,20,4,12) at (0,8) and (12,8); legs front (4,52,4,12)/(12,52,4,12) at (4,20),(8,20)
+      pctx.imageSmoothingEnabled = false;
+      pctx.drawImage(ed, 8, 8, 8, 8, 4, 0, 8, 8);      // head
+      pctx.drawImage(ed, 20, 20, 8, 12, 4, 8, 8, 12);  // body
+      pctx.drawImage(ed, 44, 20, 4, 12, 0, 8, 4, 12);  // left arm
+      pctx.drawImage(ed, 36, 52, 4, 12, 12, 8, 4, 12); // right arm
+      pctx.drawImage(ed, 4, 52, 4, 12, 4, 20, 4, 12);  // left leg
+      pctx.drawImage(ed, 12, 52, 4, 12, 8, 20, 4, 12); // right leg
+    }
+
+    /* ---------- Load / Save ---------- */
+    document.getElementById('fileInput').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        // auto-detect: 64x32 or 2:1 => cape, 64x64 => skin
+        if (img.width === 64 && img.height === 32 && mode === 'skin') setMode('cape');
+        if (img.width === 64 && img.height === 64 && mode === 'cape') setMode('skin');
+        ectx.clearRect(0, 0, ed.width, ed.height);
+        ectx.drawImage(img, 0, 0, ed.width, ed.height);
+        drawCheckerUnder();
+        updatePreview();
+      };
+      img.src = URL.createObjectURL(file);
+    });
+
+    function download() {
+      // export on transparent background (no checkerboard)
+      const out = document.createElement('canvas');
+      out.width = ed.width; out.height = ed.height;
+      const octx = out.getContext('2d');
+      const img = ectx.getImageData(0, 0, ed.width, ed.height);
+      octx.putImageData(img, 0, 0);
+      const link = document.createElement('a');
+      link.download = mode === 'skin' ? 'skin-64x64.png' : 'cape-64x32.png';
+      link.href = out.toDataURL('image/png');
+      link.click();
+    }
+
+    setMode('skin');
+  </script>
+</body>
+</html>
