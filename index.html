@@ -70,11 +70,12 @@
     .panel h3 { margin: 0 0 10px; color: var(--subtext0); font-size: 14px; text-align: center; }
 
     .stage { position: relative; width: min(448px, 88vw); height: auto; }
-    canvas { image-rendering: pixelated; display: block; }
+    canvas { display: block; }
 
-    #editor { width: 100%; cursor: crosshair; touch-action: none; border: 3px solid var(--accent); }
+    #editor { width: 100%; cursor: crosshair; touch-action: none; border: 3px solid var(--accent); image-rendering: pixelated; }
+    /* overlay is HIGH-RES: no pixelated rendering so text stays crisp */
     #overlay { position: absolute; inset: 0; pointer-events: none; width: calc(100% + 6px); margin: -3px; border: none; }
-    #preview { width: 200px; height: auto; border: 3px solid var(--accent); }
+    #preview { width: 200px; height: auto; border: 3px solid var(--accent); image-rendering: pixelated; }
 
     .hint { color: var(--subtext0); font-size: 12px; margin-top: 8px; text-align: center; }
 
@@ -135,7 +136,7 @@
       <h3>Texture editor</h3>
       <div class="stage">
         <canvas id="editor" width="64" height="64"></canvas>
-        <canvas id="overlay" width="64" height="64"></canvas>
+        <canvas id="overlay" width="512" height="512"></canvas>
       </div>
       <div class="hint" id="coordHint">Click / drag to draw</div>
     </div>
@@ -189,10 +190,11 @@
 
     /* ---------- Editor state ---------- */
     const MODES = { skin: { w: 64, h: 64 }, cape: { w: 64, h: 32 } };
+    const OS = 8; // overlay scale factor: high-res overlay = crisp text
     let mode = 'skin';
     let tool = 'pencil';
     let drawing = false;
-    const overlays = { grid: true, template: true, opacity: true }; // persisted below
+    const overlays = { grid: true, template: true, opacity: true };
 
     const ed = document.getElementById('editor');
     const ectx = ed.getContext('2d', { willReadFrequently: true });
@@ -203,32 +205,24 @@
     const penColor = document.getElementById('penColor');
     const coordHint = document.getElementById('coordHint');
 
-    // restore overlay prefs
     ['grid', 'template', 'opacity'].forEach(k => {
       const saved = localStorage.getItem('skinview-' + k);
       if (saved !== null) overlays[k] = saved === '1';
     });
 
     /* ---------- UV template definitions ---------- */
-    // [x, y, w, h, label]  — vanilla 1.8+ 64x64 layout, cape 64x32
     const TEMPLATES = {
       skin: [
-        // head
         [8, 0, 8, 8, 'top'],    [0, 8, 8, 8, 'R'],    [8, 8, 8, 8, 'face'], [16, 8, 8, 8, 'L'],
         [24, 8, 8, 8, 'back'],  [16, 16, 8, 8, 'bot'],
-        // hat layer
         [40, 0, 8, 8, 'hat t'], [32, 8, 8, 8, 'hat R'], [40, 8, 8, 8, 'hat f'],
         [48, 8, 8, 8, 'hat L'], [56, 8, 8, 8, 'hat b'], [48, 16, 8, 8, 'hat b2'],
-        // body
         [20, 16, 8, 4, 'top'],  [16, 20, 8, 12, 'R'], [20, 20, 8, 12, 'FRONT'], [28, 20, 8, 12, 'L'],
         [32, 20, 8, 12, 'back'],[28, 24, 8, 4, 'bot'],
-        // right arm / left arm
         [44, 16, 4, 4, 't'], [40, 20, 4, 12, 'arm R'], [44, 20, 4, 12, 'arm F'], [48, 20, 4, 12, 'arm L'], [52, 20, 4, 12, 'arm B'],
         [52, 48, 4, 4, 't'], [48, 52, 4, 12, 'arm2 R'], [52, 52, 4, 12, 'arm2 F'], [56, 52, 4, 12, 'arm2 L'], [60, 52, 4, 12, 'arm2 B'],
-        // right leg / left leg
         [4, 48, 4, 4, 't'], [0, 52, 4, 12, 'leg R'], [4, 52, 4, 12, 'leg F'], [8, 52, 4, 12, 'leg L'], [12, 52, 4, 12, 'leg B'],
         [20, 48, 4, 4, 't'], [16, 52, 4, 12, 'leg2 R'], [20, 52, 4, 12, 'leg2 F'], [24, 52, 4, 12, 'leg2 L'], [28, 52, 4, 12, 'leg2 B'],
-        // jacket / sleeves / pants overlay
         [16, 32, 8, 4, 'jk t'], [40, 32, 8, 4, 'slv t'], [0, 48, 4, 4, 'pnt t'], [24, 48, 4, 4, 'pnt2 t']
       ],
       cape: [
@@ -237,47 +231,50 @@
     };
 
     function renderOverlay() {
+      octx.setTransform(1, 0, 0, 1, 0, 0);
       octx.clearRect(0, 0, ov.width, ov.height);
+      octx.scale(OS, OS); // now draw in texture coordinates, rendered at 8x
 
       // opacity checker underlay
       if (overlays.opacity) {
         const s = 2;
-        for (let y = 0; y < ov.height; y += s) {
-          for (let x = 0; x < ov.width; x += s) {
+        for (let y = 0; y < MODES[mode].h; y += s) {
+          for (let x = 0; x < MODES[mode].w; x += s) {
             octx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#20222e' : '#2a2c3a';
             octx.fillRect(x, y, s, s);
           }
         }
       }
 
-      // template boxes + labels
+      // template boxes + labels (drawn at 8x res -> crisp)
       if (overlays.template) {
-        octx.font = 'bold 2.6px monospace';
+        octx.font = 'bold 2.2px monospace'; // in texture units => ~17.6px on the hi-res canvas
         octx.textBaseline = 'middle';
         TEMPLATES[mode].forEach(([x, y, w, h, label]) => {
           octx.strokeStyle = 'rgba(255,255,255,0.35)';
           octx.lineWidth = 0.25;
           octx.strokeRect(x + 0.125, y + 0.125, w - 0.25, h - 0.25);
           octx.fillStyle = 'rgba(137,180,250,0.85)';
-          octx.fillText(label, x + 0.4, y + 1.4);
+          octx.fillText(label, x + 0.35, y + 1.4);
         });
       }
 
       // pixel grid
       if (overlays.grid) {
+        const W = MODES[mode].w, H = MODES[mode].h;
         octx.strokeStyle = 'rgba(255,255,255,0.10)';
         octx.lineWidth = 0.15;
         octx.beginPath();
-        for (let x = 0; x <= ov.width; x++) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, ov.height); }
-        for (let y = 0; y <= ov.height; y++) { octx.moveTo(0, y + 0.075); octx.lineTo(ov.width, y + 0.075); }
+        for (let x = 0; x <= W; x++) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, H); }
+        for (let y = 0; y <= H; y++) { octx.moveTo(0, y + 0.075); octx.lineTo(W, y + 0.075); }
         octx.stroke();
-        // bolder every 8px
         octx.strokeStyle = 'rgba(255,255,255,0.28)';
         octx.beginPath();
-        for (let x = 0; x <= ov.width; x += 8) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, ov.height); }
-        for (let y = 0; y <= ov.height; y += 8) { octx.moveTo(0, y + 0.075); octx.lineTo(ov.width, y + 0.075); }
+        for (let x = 0; x <= W; x += 8) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, H); }
+        for (let y = 0; y <= H; y += 8) { octx.moveTo(0, y + 0.075); octx.lineTo(W, y + 0.075); }
         octx.stroke();
       }
+      octx.setTransform(1, 0, 0, 1, 0, 0);
     }
 
     function toggleOverlay(which) {
@@ -288,7 +285,6 @@
     }
     ['grid', 'template', 'opacity'].forEach(k =>
       document.getElementById('tog-' + k).classList.toggle('active', overlays[k]));
-    renderOverlay();
 
     /* ---------- Texture canvas ---------- */
     function newTexture() {
@@ -312,7 +308,7 @@
     function setMode(m) {
       mode = m;
       ed.width = MODES[m].w; ed.height = MODES[m].h;
-      ov.width = MODES[m].w; ov.height = MODES[m].h;
+      ov.width = MODES[m].w * OS; ov.height = MODES[m].h * OS;
       document.getElementById('modeSkin').classList.toggle('active', m === 'skin');
       document.getElementById('modeCape').classList.toggle('active', m === 'cape');
       renderOverlay();
