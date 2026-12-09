@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Skin & Cape Viewer + Editor</title>
+  <title>Skin & Cape Viewer + Editor | ElijahAmogsus</title>
   <style>
     :root {
       --base: #1e1e2e; --mantle: #181825; --surface0: #313244;
@@ -34,19 +34,17 @@
 
     .mode-bar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; justify-content: center; }
 
-    .mode-btn {
+    .mode-btn, .tool-btn, .toggle-btn {
       background: var(--mantle); color: var(--text); border: 2px solid var(--surface1);
       border-radius: 6px; padding: 6px 14px; font-family: monospace; font-weight: bold; cursor: pointer;
     }
-    .mode-btn.active { border-color: var(--accent); background: var(--surface0); }
-
-    .toolbar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; justify-content: center; align-items: center; }
-
-    .tool-btn {
-      background: var(--mantle); color: var(--text); border: 2px solid var(--surface1);
-      border-radius: 6px; padding: 6px 12px; font-family: monospace; font-weight: bold; cursor: pointer;
+    .mode-btn.active, .tool-btn.active, .toggle-btn.active {
+      border-color: var(--accent); background: var(--surface0);
     }
-    .tool-btn.active { border-color: var(--accent); background: var(--surface0); }
+
+    .toolbar { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; justify-content: center; align-items: center; }
+    .view-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; justify-content: center; align-items: center; }
+    .view-bar .lbl { color: var(--subtext0); font-size: 13px; font-weight: bold; }
 
     input[type="color"] {
       background: var(--mantle); border: 2px solid var(--surface1); border-radius: 6px;
@@ -71,10 +69,12 @@
     .panel { background: var(--mantle); border: 2px solid var(--surface1); border-radius: 10px; padding: 14px; }
     .panel h3 { margin: 0 0 10px; color: var(--subtext0); font-size: 14px; text-align: center; }
 
-    canvas { image-rendering: pixelated; border: 3px solid var(--accent); display: block; }
+    .stage { position: relative; width: min(448px, 88vw); height: auto; }
+    canvas { image-rendering: pixelated; display: block; }
 
-    #editor { width: min(448px, 88vw); height: auto; cursor: crosshair; touch-action: none; }
-    #preview { width: 200px; height: auto; }
+    #editor { width: 100%; cursor: crosshair; touch-action: none; border: 3px solid var(--accent); }
+    #overlay { position: absolute; inset: 0; pointer-events: none; width: calc(100% + 6px); margin: -3px; border: none; }
+    #preview { width: 200px; height: auto; border: 3px solid var(--accent); }
 
     .hint { color: var(--subtext0); font-size: 12px; margin-top: 8px; text-align: center; }
 
@@ -123,10 +123,20 @@
     <button class="action-btn" onclick="download()">⬇️ Download</button>
   </div>
 
+  <div class="view-bar">
+    <span class="lbl">View:</span>
+    <button class="toggle-btn active" id="tog-grid" onclick="toggleOverlay('grid')"># Grid</button>
+    <button class="toggle-btn" id="tog-template" onclick="toggleOverlay('template')">🗺 Template</button>
+    <button class="toggle-btn" id="tog-opacity" onclick="toggleOverlay('opacity')">👁 Opacity</button>
+  </div>
+
   <div class="workspace">
     <div class="panel">
       <h3>Texture editor</h3>
-      <canvas id="editor" width="64" height="64"></canvas>
+      <div class="stage">
+        <canvas id="editor" width="64" height="64"></canvas>
+        <canvas id="overlay" width="64" height="64"></canvas>
+      </div>
       <div class="hint" id="coordHint">Click / drag to draw</div>
     </div>
     <div class="panel">
@@ -178,58 +188,134 @@
     applyPalette();
 
     /* ---------- Editor state ---------- */
-    const MODES = {
-      skin: { w: 64, h: 64 },
-      cape: { w: 64, h: 32 }
-    };
+    const MODES = { skin: { w: 64, h: 64 }, cape: { w: 64, h: 32 } };
     let mode = 'skin';
     let tool = 'pencil';
     let drawing = false;
+    const overlays = { grid: true, template: true, opacity: true }; // persisted below
 
     const ed = document.getElementById('editor');
     const ectx = ed.getContext('2d', { willReadFrequently: true });
+    const ov = document.getElementById('overlay');
+    const octx = ov.getContext('2d');
     const pv = document.getElementById('preview');
     const pctx = pv.getContext('2d');
     const penColor = document.getElementById('penColor');
     const coordHint = document.getElementById('coordHint');
 
-    // checkerboard background so transparent pixels are visible
-    function drawChecker() {
-      const s = 4;
-      for (let y = 0; y < ed.height; y += s) {
-        for (let x = 0; x < ed.width; x += s) {
-          ectx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#20222e' : '#2a2c3a';
-          ectx.fillRect(x, y, s, s);
+    // restore overlay prefs
+    ['grid', 'template', 'opacity'].forEach(k => {
+      const saved = localStorage.getItem('skinview-' + k);
+      if (saved !== null) overlays[k] = saved === '1';
+    });
+
+    /* ---------- UV template definitions ---------- */
+    // [x, y, w, h, label]  — vanilla 1.8+ 64x64 layout, cape 64x32
+    const TEMPLATES = {
+      skin: [
+        // head
+        [8, 0, 8, 8, 'top'],    [0, 8, 8, 8, 'R'],    [8, 8, 8, 8, 'face'], [16, 8, 8, 8, 'L'],
+        [24, 8, 8, 8, 'back'],  [16, 16, 8, 8, 'bot'],
+        // hat layer
+        [40, 0, 8, 8, 'hat t'], [32, 8, 8, 8, 'hat R'], [40, 8, 8, 8, 'hat f'],
+        [48, 8, 8, 8, 'hat L'], [56, 8, 8, 8, 'hat b'], [48, 16, 8, 8, 'hat b2'],
+        // body
+        [20, 16, 8, 4, 'top'],  [16, 20, 8, 12, 'R'], [20, 20, 8, 12, 'FRONT'], [28, 20, 8, 12, 'L'],
+        [32, 20, 8, 12, 'back'],[28, 24, 8, 4, 'bot'],
+        // right arm / left arm
+        [44, 16, 4, 4, 't'], [40, 20, 4, 12, 'arm R'], [44, 20, 4, 12, 'arm F'], [48, 20, 4, 12, 'arm L'], [52, 20, 4, 12, 'arm B'],
+        [52, 48, 4, 4, 't'], [48, 52, 4, 12, 'arm2 R'], [52, 52, 4, 12, 'arm2 F'], [56, 52, 4, 12, 'arm2 L'], [60, 52, 4, 12, 'arm2 B'],
+        // right leg / left leg
+        [4, 48, 4, 4, 't'], [0, 52, 4, 12, 'leg R'], [4, 52, 4, 12, 'leg F'], [8, 52, 4, 12, 'leg L'], [12, 52, 4, 12, 'leg B'],
+        [20, 48, 4, 4, 't'], [16, 52, 4, 12, 'leg2 R'], [20, 52, 4, 12, 'leg2 F'], [24, 52, 4, 12, 'leg2 L'], [28, 52, 4, 12, 'leg2 B'],
+        // jacket / sleeves / pants overlay
+        [16, 32, 8, 4, 'jk t'], [40, 32, 8, 4, 'slv t'], [0, 48, 4, 4, 'pnt t'], [24, 48, 4, 4, 'pnt2 t']
+      ],
+      cape: [
+        [1, 0, 10, 16, 'FRONT'], [12, 1, 10, 16, 'back'], [0, 1, 1, 16, 'edge'], [11, 1, 1, 16, 'edge'], [22, 1, 1, 16, 'edge']
+      ]
+    };
+
+    function renderOverlay() {
+      octx.clearRect(0, 0, ov.width, ov.height);
+
+      // opacity checker underlay
+      if (overlays.opacity) {
+        const s = 2;
+        for (let y = 0; y < ov.height; y += s) {
+          for (let x = 0; x < ov.width; x += s) {
+            octx.fillStyle = ((x / s + y / s) % 2 === 0) ? '#20222e' : '#2a2c3a';
+            octx.fillRect(x, y, s, s);
+          }
         }
+      }
+
+      // template boxes + labels
+      if (overlays.template) {
+        octx.font = 'bold 2.6px monospace';
+        octx.textBaseline = 'middle';
+        TEMPLATES[mode].forEach(([x, y, w, h, label]) => {
+          octx.strokeStyle = 'rgba(255,255,255,0.35)';
+          octx.lineWidth = 0.25;
+          octx.strokeRect(x + 0.125, y + 0.125, w - 0.25, h - 0.25);
+          octx.fillStyle = 'rgba(137,180,250,0.85)';
+          octx.fillText(label, x + 0.4, y + 1.4);
+        });
+      }
+
+      // pixel grid
+      if (overlays.grid) {
+        octx.strokeStyle = 'rgba(255,255,255,0.10)';
+        octx.lineWidth = 0.15;
+        octx.beginPath();
+        for (let x = 0; x <= ov.width; x++) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, ov.height); }
+        for (let y = 0; y <= ov.height; y++) { octx.moveTo(0, y + 0.075); octx.lineTo(ov.width, y + 0.075); }
+        octx.stroke();
+        // bolder every 8px
+        octx.strokeStyle = 'rgba(255,255,255,0.28)';
+        octx.beginPath();
+        for (let x = 0; x <= ov.width; x += 8) { octx.moveTo(x + 0.075, 0); octx.lineTo(x + 0.075, ov.height); }
+        for (let y = 0; y <= ov.height; y += 8) { octx.moveTo(0, y + 0.075); octx.lineTo(ov.width, y + 0.075); }
+        octx.stroke();
       }
     }
 
+    function toggleOverlay(which) {
+      overlays[which] = !overlays[which];
+      localStorage.setItem('skinview-' + which, overlays[which] ? '1' : '0');
+      document.getElementById('tog-' + which).classList.toggle('active', overlays[which]);
+      renderOverlay();
+    }
+    ['grid', 'template', 'opacity'].forEach(k =>
+      document.getElementById('tog-' + k).classList.toggle('active', overlays[k]));
+    renderOverlay();
+
+    /* ---------- Texture canvas ---------- */
     function newTexture() {
       ectx.clearRect(0, 0, ed.width, ed.height);
-      drawChecker();
       if (mode === 'skin') paintTemplate();
       updatePreview();
     }
 
-    // simple head/body template so New skin isn't blank confusion
     function paintTemplate() {
-      // head front 8,8 -> 16,16 steve-ish colors
-      ectx.fillStyle = '#c68e63'; ectx.fillRect(8, 8, 8, 8);            // face
-      ectx.fillStyle = '#4a3122'; ectx.fillRect(8, 8, 8, 2);            // hair
-      ectx.fillStyle = '#ffffff'; ectx.fillRect(9, 11, 2, 1); ectx.fillRect(13, 11, 2, 1); // eyes
-      ectx.fillStyle = '#5a3d28'; ectx.fillRect(10, 13, 4, 1);          // mouth
-      ectx.fillStyle = '#00a8a8'; ectx.fillRect(20, 20, 8, 12);         // body front
-      ectx.fillStyle = '#3d2b1f';                                       // arms
+      ectx.fillStyle = '#c68e63'; ectx.fillRect(8, 8, 8, 8);
+      ectx.fillStyle = '#4a3122'; ectx.fillRect(8, 8, 8, 2);
+      ectx.fillStyle = '#ffffff'; ectx.fillRect(9, 11, 2, 1); ectx.fillRect(13, 11, 2, 1);
+      ectx.fillStyle = '#5a3d28'; ectx.fillRect(10, 13, 4, 1);
+      ectx.fillStyle = '#00a8a8'; ectx.fillRect(20, 20, 8, 12);
+      ectx.fillStyle = '#3d2b1f';
       ectx.fillRect(44, 20, 4, 12); ectx.fillRect(36, 52, 4, 12);
-      ectx.fillStyle = '#331a4d';                                       // legs
+      ectx.fillStyle = '#331a4d';
       ectx.fillRect(4, 52, 4, 12); ectx.fillRect(12, 52, 4, 12);
     }
 
     function setMode(m) {
       mode = m;
       ed.width = MODES[m].w; ed.height = MODES[m].h;
+      ov.width = MODES[m].w; ov.height = MODES[m].h;
       document.getElementById('modeSkin').classList.toggle('active', m === 'skin');
       document.getElementById('modeCape').classList.toggle('active', m === 'cape');
+      renderOverlay();
       newTexture();
     }
 
@@ -242,9 +328,10 @@
     /* ---------- Drawing ---------- */
     function canvasPos(e) {
       const r = ed.getBoundingClientRect();
-      const cx = Math.floor((e.clientX - r.left) / r.width * ed.width);
-      const cy = Math.floor((e.clientY - r.top) / r.height * ed.height);
-      return [cx, cy];
+      return [
+        Math.floor((e.clientX - r.left) / r.width * ed.width),
+        Math.floor((e.clientY - r.top) / r.height * ed.height)
+      ];
     }
 
     function paintPixel(x, y) {
@@ -269,8 +356,7 @@
       const img = ectx.getImageData(0, 0, ed.width, ed.height);
       const data = img.data;
       const idx = (x, y) => (y * ed.width + x) * 4;
-      const start = idx(x, y);
-      const target = data.slice(start, start + 4);
+      const target = data.slice(idx(x, y), idx(x, y) + 4);
       const n = parseInt(hex.slice(1), 16);
       const fill = [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
       if (target[0] === fill[0] && target[1] === fill[1] && target[2] === fill[2] && target[3] === 255) return;
@@ -285,17 +371,6 @@
         stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
       }
       ectx.putImageData(img, 0, 0);
-      drawCheckerUnder();
-    }
-
-    // re-draw checker behind transparent pixels after flood fill
-    function drawCheckerUnder() {
-      const img = ectx.getImageData(0, 0, ed.width, ed.height);
-      const saved = document.createElement('canvas');
-      saved.width = ed.width; saved.height = ed.height;
-      saved.getContext('2d').putImageData(img, 0, 0);
-      drawChecker();
-      ectx.drawImage(saved, 0, 0);
     }
 
     ed.addEventListener('pointerdown', e => {
@@ -312,23 +387,21 @@
     });
     ed.addEventListener('pointerup', () => drawing = false);
 
-    /* ---------- Live front preview (head + body composite) ---------- */
+    /* ---------- Live front preview ---------- */
     function updatePreview() {
       pctx.clearRect(0, 0, pv.width, pv.height);
       if (mode !== 'skin') {
-        // cape preview: show top-left 20x32 area scaled
+        pctx.imageSmoothingEnabled = false;
         pctx.drawImage(ed, 0, 0, 20, 32, 0, 0, 16, 32);
         return;
       }
-      // draw regions: head front (8,8,8,8) at (4,0); body front (20,20,8,12) at (4,8)
-      // arms front (44,20,4,12) at (0,8) and (12,8); legs front (4,52,4,12)/(12,52,4,12) at (4,20),(8,20)
       pctx.imageSmoothingEnabled = false;
-      pctx.drawImage(ed, 8, 8, 8, 8, 4, 0, 8, 8);      // head
-      pctx.drawImage(ed, 20, 20, 8, 12, 4, 8, 8, 12);  // body
-      pctx.drawImage(ed, 44, 20, 4, 12, 0, 8, 4, 12);  // left arm
-      pctx.drawImage(ed, 36, 52, 4, 12, 12, 8, 4, 12); // right arm
-      pctx.drawImage(ed, 4, 52, 4, 12, 4, 20, 4, 12);  // left leg
-      pctx.drawImage(ed, 12, 52, 4, 12, 8, 20, 4, 12); // right leg
+      pctx.drawImage(ed, 8, 8, 8, 8, 4, 0, 8, 8);
+      pctx.drawImage(ed, 20, 20, 8, 12, 4, 8, 8, 12);
+      pctx.drawImage(ed, 44, 20, 4, 12, 0, 8, 4, 12);
+      pctx.drawImage(ed, 36, 52, 4, 12, 12, 8, 4, 12);
+      pctx.drawImage(ed, 4, 52, 4, 12, 4, 20, 4, 12);
+      pctx.drawImage(ed, 12, 52, 4, 12, 8, 20, 4, 12);
     }
 
     /* ---------- Load / Save ---------- */
@@ -337,24 +410,20 @@
       if (!file) return;
       const img = new Image();
       img.onload = () => {
-        // auto-detect: 64x32 or 2:1 => cape, 64x64 => skin
         if (img.width === 64 && img.height === 32 && mode === 'skin') setMode('cape');
         if (img.width === 64 && img.height === 64 && mode === 'cape') setMode('skin');
         ectx.clearRect(0, 0, ed.width, ed.height);
         ectx.drawImage(img, 0, 0, ed.width, ed.height);
-        drawCheckerUnder();
         updatePreview();
       };
       img.src = URL.createObjectURL(file);
     });
 
     function download() {
-      // export on transparent background (no checkerboard)
       const out = document.createElement('canvas');
       out.width = ed.width; out.height = ed.height;
-      const octx = out.getContext('2d');
-      const img = ectx.getImageData(0, 0, ed.width, ed.height);
-      octx.putImageData(img, 0, 0);
+      const octx2 = out.getContext('2d');
+      octx2.putImageData(ectx.getImageData(0, 0, ed.width, ed.height), 0, 0);
       const link = document.createElement('a');
       link.download = mode === 'skin' ? 'skin-64x64.png' : 'cape-64x32.png';
       link.href = out.toDataURL('image/png');
